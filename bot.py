@@ -11,33 +11,65 @@ from minecraft import MinecraftServer
 load_dotenv()
 
 
-def get_config() -> tuple[str, int, str | None]:
+def get_config() -> tuple[str, int, str | None, int]:
     token = os.getenv("DISCORD_TOKEN")
     guild_id = os.getenv("DISCORD_GUILD_ID")
     server_path = os.getenv("MINECRAFT_SERVER_PATH")
     server_dir = os.getenv("MINECRAFT_SERVER_DIR")
+    allowed_role_id = os.getenv("DISCORD_ALLOWED_ROLE_ID", "0")
 
     if not token:
         raise RuntimeError("DISCORD_TOKEN is not set.")
     if not guild_id:
         raise RuntimeError("DISCORD_GUILD_ID is not set.")
 
-    return token, int(guild_id), server_path or server_dir
+    return token, int(guild_id), server_path or server_dir, int(allowed_role_id)
+
+
+def user_has_required_role(interaction: discord.Interaction, allowed_role_id: int) -> bool:
+    if allowed_role_id == 0:
+        return True
+    if interaction.guild is None:
+        return False
+
+    member = interaction.user
+    if not isinstance(member, discord.Member):
+        return False
+
+    if member.guild_permissions.administrator or member.id == interaction.guild.owner_id:
+        return True
+
+    allowed_role = interaction.guild.get_role(allowed_role_id)
+    if allowed_role is None:
+        return False
+
+    return allowed_role in member.roles
 
 
 class MinecraftCommands(app_commands.Group):
-    def __init__(self, minecraft_server: MinecraftServer):
+    def __init__(self, minecraft_server: MinecraftServer, allowed_role_id: int):
         self.minecraft_server = minecraft_server
+        self.allowed_role_id = allowed_role_id
         super().__init__(
             name="minecraft",
             description="Control the Minecraft server",
         )
+
+    def _check_role(self, interaction: discord.Interaction) -> bool:
+        return user_has_required_role(interaction, self.allowed_role_id)
 
     @app_commands.command(
         name="start",
         description="Start the Minecraft server",
     )
     async def start(self, interaction: discord.Interaction):
+        if not self._check_role(interaction):
+            await interaction.response.send_message(
+                "You do not have permission to use this command.",
+                ephemeral=True,
+            )
+            return
+
         await interaction.response.defer()
 
         try:
@@ -59,6 +91,13 @@ class MinecraftCommands(app_commands.Group):
         description="Stop the Minecraft server",
     )
     async def stop(self, interaction: discord.Interaction):
+        if not self._check_role(interaction):
+            await interaction.response.send_message(
+                "You do not have permission to use this command.",
+                ephemeral=True,
+            )
+            return
+
         await interaction.response.defer()
 
         try:
@@ -80,6 +119,13 @@ class MinecraftCommands(app_commands.Group):
         description="Check the Minecraft server status",
     )
     async def status(self, interaction: discord.Interaction):
+        if not self._check_role(interaction):
+            await interaction.response.send_message(
+                "You do not have permission to use this command.",
+                ephemeral=True,
+            )
+            return
+
         try:
             server_status = self.minecraft_server.status()
             await interaction.response.send_message(
@@ -93,10 +139,11 @@ class MinecraftCommands(app_commands.Group):
 
 
 class MinecraftBot(commands.Bot):
-    def __init__(self, guild_id: int, minecraft_server: MinecraftServer):
+    def __init__(self, guild_id: int, minecraft_server: MinecraftServer, allowed_role_id: int):
         intents = discord.Intents.default()
         self.guild_id = guild_id
         self.minecraft_server = minecraft_server
+        self.allowed_role_id = allowed_role_id
 
         super().__init__(
             command_prefix=commands.when_mentioned,
@@ -106,7 +153,7 @@ class MinecraftBot(commands.Bot):
     async def setup_hook(self):
         guild = discord.Object(id=self.guild_id)
         self.tree.add_command(
-            MinecraftCommands(self.minecraft_server),
+            MinecraftCommands(self.minecraft_server, self.allowed_role_id),
             guild=guild,
         )
         await self.tree.sync(guild=guild)
@@ -114,9 +161,9 @@ class MinecraftBot(commands.Bot):
 
 
 def main():
-    token, guild_id, server_path = get_config()
+    token, guild_id, server_path, allowed_role_id = get_config()
     minecraft_server = MinecraftServer(server_path=server_path)
-    bot = MinecraftBot(guild_id, minecraft_server)
+    bot = MinecraftBot(guild_id, minecraft_server, allowed_role_id)
 
     @bot.event
     async def on_ready():
