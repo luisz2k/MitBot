@@ -1,0 +1,47 @@
+import importlib.util
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+
+def load_bot_module():
+    module_path = Path(__file__).resolve().parents[1] / "bot.py"
+    spec = importlib.util.spec_from_file_location("mittybot_bot", module_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_bot_import_does_not_start_server():
+    with patch("discord.ext.commands.Bot.run") as mock_run:
+        load_bot_module()
+
+    mock_run.assert_not_called()
+
+
+def test_stop_terminates_process_tree(tmp_path):
+    server_dir = tmp_path / "server"
+    server_dir.mkdir()
+    server_jar = server_dir / "server.jar"
+    server_jar.write_text("fake-server")
+    pid_file = server_dir / "minecraft-server.pid"
+    pid_file.write_text("1234")
+
+    fake_root = MagicMock()
+    fake_root.is_running.return_value = True
+    fake_root.name.return_value = "java.exe"
+    fake_child = MagicMock()
+    fake_root.children.return_value = [fake_child]
+
+    with patch("minecraft.psutil.Process", return_value=fake_root):
+        server = __import__("minecraft").MinecraftServer(
+            server_path=str(server_jar),
+            working_directory=str(server_dir),
+            pid_file=str(pid_file),
+        )
+        with patch("minecraft.subprocess.run") as mock_run:
+            result = server.stop()
+
+    assert result is True
+    fake_root.terminate.assert_called_once()
+    fake_child.terminate.assert_called_once()
+    mock_run.assert_not_called()

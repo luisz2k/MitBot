@@ -1,0 +1,135 @@
+import os
+import signal
+import subprocess
+from pathlib import Path
+
+import psutil
+
+
+class MinecraftServer:
+    def __init__(
+        self,
+        server_path: str | None = None,
+        working_directory: str | None = None,
+        pid_file: str | None = None,
+    ):
+        self.server_path = server_path or os.getenv("MINECRAFT_SERVER_PATH")
+        self.working_directory = working_directory or os.getenv("MINECRAFT_SERVER_DIR")
+        self.pid_file = Path(pid_file or os.getenv("MINECRAFT_PID_FILE", self._default_pid_file()))
+
+        if not self.server_path:
+            if self.working_directory:
+                self.server_path = str(Path(self.working_directory) / "server.jar")
+            else:
+                raise RuntimeError(
+                    "Set MINECRAFT_SERVER_PATH or MINECRAFT_SERVER_DIR before starting the bot."
+                )
+
+        self.server_path = str(Path(self.server_path).expanduser())
+        if self.working_directory:
+            self.working_directory = str(Path(self.working_directory).expanduser())
+        else:
+            self.working_directory = str(Path(self.server_path).parent)
+
+        self._ensure_server_exists()
+
+    def _default_pid_file(self) -> str:
+        base_dir = self.working_directory or os.getcwd()
+        return str(Path(base_dir) / "minecraft-server.pid")
+
+    def _ensure_server_exists(self):
+        if not Path(self.server_path).is_file():
+            raise RuntimeError(
+                f"Minecraft server jar not found at '{self.server_path}'."
+            )
+
+    def _is_running(self) -> bool:
+        pid = self._read_pid()
+        if pid is None:
+            return False
+
+        try:
+            process = psutil.Process(pid)
+            return process.is_running() and "java" in process.name().lower()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            self._clear_pid()
+            return False
+
+    def _read_pid(self) -> int | None:
+        if not self.pid_file.exists():
+            return None
+
+        try:
+            return int(self.pid_file.read_text(encoding="utf-8").strip())
+        except ValueError:
+            self._clear_pid()
+            return None
+
+    def _write_pid(self, pid: int):
+        self.pid_file.parent.mkdir(parents=True, exist_ok=True)
+        self.pid_file.write_text(str(pid), encoding="utf-8")
+
+    def _clear_pid(self):
+        if self.pid_file.exists():
+            try:
+                self.pid_file.unlink()
+            except OSError:
+                pass
+
+    def status(self) -> str:
+        return "running" if self._is_running() else "stopped"
+
+    def start(self) -> bool:
+        if self._is_running():
+            return False
+
+        command = ["java", "-jar", self.server_path, "nogui"]
+        process = subprocess.Popen(
+            command,
+            cwd=self.working_directory,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        )
+        self._write_pid(process.pid)
+        return True
+
+    def stop(self) -> bool:
+        if not self._is_running():
+            return False
+
+        pid = self._read_pid()
+        if pid is None:
+            return False
+
+        try:
+            process = psutil.Process(pid)
+            for child in process.children(recursive=True):
+                try:
+                    child.terminate()
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+
+            process.terminate()
+
+            _, alive = psutil.wait_procs(
+                [process, *process.children(recursive=True)],
+                timeout=10,
+                callback=lambda p: None,
+            )
+            for lingering in alive:
+                try:
+                    lingering.kill()
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+            pass
+        finally:
+            self._clear_pid()
+
+        return True
+
+    def restart(self):
+        self.stop()
+        self.start()
+        return self.status()
