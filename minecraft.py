@@ -12,10 +12,12 @@ class MinecraftServer:
         server_path: str | None = None,
         working_directory: str | None = None,
         pid_file: str | None = None,
+        memory: str | None = None,
     ):
         self.server_path = server_path or os.getenv("MINECRAFT_SERVER_PATH")
         self.working_directory = working_directory or os.getenv("MINECRAFT_SERVER_DIR")
         self.pid_file = Path(pid_file or os.getenv("MINECRAFT_PID_FILE", self._default_pid_file()))
+        self.memory = memory or os.getenv("MINECRAFT_MEMORY", "4G")
 
         if not self.server_path:
             if self.working_directory:
@@ -83,7 +85,13 @@ class MinecraftServer:
         if self._is_running():
             return False
 
-        command = ["java", "-jar", self.server_path, "nogui"]
+        memory_value = self.memory.strip().upper()
+        if not memory_value.endswith("G") and not memory_value.endswith("M"):
+            memory_value = f"{memory_value}G"
+
+        xmx = f"-Xmx{memory_value}"
+        xms = f"-Xms{memory_value}"
+        command = ["java", xms, xmx, "-jar", self.server_path, "nogui"]
         process = subprocess.Popen(
             command,
             cwd=self.working_directory,

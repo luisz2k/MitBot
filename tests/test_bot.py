@@ -45,3 +45,25 @@ def test_stop_terminates_process_tree(tmp_path):
     fake_root.terminate.assert_called_once()
     fake_child.terminate.assert_called_once()
     mock_run.assert_not_called()
+
+
+def test_start_uses_configured_memory_limit(tmp_path):
+    server_dir = tmp_path / "server"
+    server_dir.mkdir()
+    server_jar = server_dir / "server.jar"
+    server_jar.write_text("fake-server")
+
+    with patch("minecraft.os.getenv", side_effect=lambda key, default=None: {"MINECRAFT_MEMORY": "2G"}.get(key, default)):
+        server = __import__("minecraft").MinecraftServer(
+            server_path=str(server_jar),
+            working_directory=str(server_dir),
+            pid_file=str(server_dir / "minecraft-server.pid"),
+        )
+        with patch("minecraft.subprocess.Popen") as mock_popen:
+            mock_popen.return_value.pid = 555
+            result = server.start()
+
+    assert result is True
+    args = mock_popen.call_args[0][0]
+    assert "-Xms2G" in args
+    assert "-Xmx2G" in args
