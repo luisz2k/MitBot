@@ -128,8 +128,15 @@ class MinecraftCommands(app_commands.Group):
 
         try:
             server_status = self.minecraft_server.status()
+            player_message = "Players online: 0"
+            if server_status == "running":
+                online, names = self.minecraft_server.online_players()
+                player_message = f"Players online: {online}"
+                if names:
+                    player_message += f" ({', '.join(names)})"
+
             await interaction.response.send_message(
-                f"Minecraft server status: **{server_status}**"
+                f"Minecraft server status: **{server_status}**\n{player_message}"
             )
         except RuntimeError as exc:
             await interaction.response.send_message(

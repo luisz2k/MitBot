@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import psutil
+from mcstatus import JavaServer
 
 
 class MinecraftServer:
@@ -13,11 +14,15 @@ class MinecraftServer:
         working_directory: str | None = None,
         pid_file: str | None = None,
         memory: str | None = None,
+        host: str | None = None,
+        port: int | None = None,
     ):
         self.server_path = server_path or os.getenv("MINECRAFT_SERVER_PATH")
         self.working_directory = working_directory or os.getenv("MINECRAFT_SERVER_DIR")
         self.pid_file = Path(pid_file or os.getenv("MINECRAFT_PID_FILE", self._default_pid_file()))
         self.memory = memory or os.getenv("MINECRAFT_MEMORY", "4G")
+        self.host = host or os.getenv("MINECRAFT_HOST", "127.0.0.1")
+        self.port = port or int(os.getenv("MINECRAFT_PORT", "25565"))
 
         if not self.server_path:
             if self.working_directory:
@@ -80,6 +85,21 @@ class MinecraftServer:
 
     def status(self) -> str:
         return "running" if self._is_running() else "stopped"
+
+    def online_players(self) -> tuple[int, list[str]]:
+        if not self._is_running():
+            return 0, []
+
+        try:
+            server = JavaServer.lookup(f"{self.host}:{self.port}")
+            status = server.status()
+        except Exception as exc:
+            raise RuntimeError(
+                f"Could not query Minecraft player status: {exc}"
+            ) from exc
+
+        names = [player.name for player in (status.players.sample or [])]
+        return status.players.online, names
 
     def start(self) -> bool:
         if self._is_running():

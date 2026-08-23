@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 
@@ -67,3 +68,40 @@ def test_start_uses_configured_memory_limit(tmp_path):
     args = mock_popen.call_args[0][0]
     assert "-Xms2G" in args
     assert "-Xmx2G" in args
+
+
+def test_online_players_reads_java_status(tmp_path):
+    server_dir = tmp_path / "server"
+    server_dir.mkdir()
+    server_jar = server_dir / "server.jar"
+    server_jar.write_text("fake-server")
+    pid_file = server_dir / "minecraft-server.pid"
+    pid_file.write_text("1234")
+
+    fake_process = MagicMock()
+    fake_process.is_running.return_value = True
+    fake_process.name.return_value = "java.exe"
+    fake_status = MagicMock()
+    fake_status.players.online = 2
+    fake_status.players.sample = [
+        SimpleNamespace(name="Alice"),
+        SimpleNamespace(name="Bob"),
+    ]
+
+    with patch("minecraft.psutil.Process", return_value=fake_process), patch(
+        "minecraft.JavaServer.lookup"
+    ) as lookup:
+        lookup.return_value.status.return_value = fake_status
+        server = __import__("minecraft").MinecraftServer(
+            server_path=str(server_jar),
+            working_directory=str(server_dir),
+            pid_file=str(pid_file),
+            host="mc.example.com",
+            port=25570,
+        )
+
+        online, names = server.online_players()
+
+    assert online == 2
+    assert names == ["Alice", "Bob"]
+    lookup.assert_called_once_with("mc.example.com:25570")
