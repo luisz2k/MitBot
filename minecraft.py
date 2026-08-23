@@ -1,8 +1,10 @@
 import os
 import signal
 import subprocess
+import json
 from pathlib import Path
 
+from mcrcon import MCRcon
 import psutil
 from mcstatus import JavaServer
 
@@ -16,6 +18,8 @@ class MinecraftServer:
         memory: str | None = None,
         host: str | None = None,
         port: int | None = None,
+        rcon_password: str | None = None,
+        rcon_port: int | None = None,
     ):
         self.server_path = server_path or os.getenv("MINECRAFT_SERVER_PATH")
         self.working_directory = working_directory or os.getenv("MINECRAFT_SERVER_DIR")
@@ -23,6 +27,8 @@ class MinecraftServer:
         self.memory = memory or os.getenv("MINECRAFT_MEMORY", "4G")
         self.host = host or os.getenv("MINECRAFT_HOST", "127.0.0.1")
         self.port = port or int(os.getenv("MINECRAFT_PORT", "25565"))
+        self.rcon_password = rcon_password or os.getenv("MINECRAFT_RCON_PASSWORD")
+        self.rcon_port = rcon_port or int(os.getenv("MINECRAFT_RCON_PORT", "25575"))
 
         if not self.server_path:
             if self.working_directory:
@@ -100,6 +106,29 @@ class MinecraftServer:
 
         names = [player.name for player in (status.players.sample or [])]
         return status.players.online, names
+
+    def send_chat(self, message: str):
+        if not self.rcon_password:
+            raise RuntimeError("MINECRAFT_RCON_PASSWORD is not set.")
+
+        tellraw_message = json.dumps(
+            {"text": f"<Discord> {message}"},
+            ensure_ascii=True,
+            separators=(",", ":"),
+        )
+        try:
+            with MCRcon(self.host, self.rcon_password, port=self.rcon_port) as rcon:
+                rcon.command(f"tellraw @a {tellraw_message}")
+        except ConnectionRefusedError as exc:
+            raise RuntimeError(
+                f"Minecraft RCON is not accepting connections at "
+                f"{self.host}:{self.rcon_port}. Confirm enable-rcon=true and "
+                "fully restart Minecraft after changing server.properties."
+            ) from exc
+        except Exception as exc:
+            raise RuntimeError(
+                f"Could not send chat to Minecraft: {exc}"
+            ) from exc
 
     def start(self) -> bool:
         if self._is_running():

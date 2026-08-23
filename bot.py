@@ -1,3 +1,4 @@
+import asyncio
 import os
 
 import discord
@@ -11,19 +12,30 @@ from minecraft import MinecraftServer
 load_dotenv()
 
 
-def get_config() -> tuple[str, int, str | None, int]:
+def get_config() -> tuple[str, int, str | None, int, int, str | None, int]:
     token = os.getenv("DISCORD_TOKEN")
     guild_id = os.getenv("DISCORD_GUILD_ID")
     server_path = os.getenv("MINECRAFT_SERVER_PATH")
     server_dir = os.getenv("MINECRAFT_SERVER_DIR")
     allowed_role_id = os.getenv("DISCORD_ALLOWED_ROLE_ID", "0")
+    chat_channel_id = os.getenv("DISCORD_MINECRAFT_CHAT_CHANNEL_ID", "0")
+    rcon_password = os.getenv("MINECRAFT_RCON_PASSWORD")
+    rcon_port = os.getenv("MINECRAFT_RCON_PORT", "25575")
 
     if not token:
         raise RuntimeError("DISCORD_TOKEN is not set.")
     if not guild_id:
         raise RuntimeError("DISCORD_GUILD_ID is not set.")
 
-    return token, int(guild_id), server_path or server_dir, int(allowed_role_id)
+    return (
+        token,
+        int(guild_id),
+        server_path or server_dir,
+        int(allowed_role_id),
+        int(chat_channel_id),
+        rcon_password,
+        int(rcon_port),
+    )
 
 
 def user_has_required_role(interaction: discord.Interaction, allowed_role_id: int) -> bool:
@@ -33,13 +45,19 @@ def user_has_required_role(interaction: discord.Interaction, allowed_role_id: in
         return False
 
     member = interaction.user
+    return member_has_required_role(member, interaction.guild, allowed_role_id)
+
+
+def member_has_required_role(member: discord.Member, guild: discord.Guild, allowed_role_id: int) -> bool:
+    if allowed_role_id == 0:
+        return True
     if not isinstance(member, discord.Member):
         return False
 
-    if member.guild_permissions.administrator or member.id == interaction.guild.owner_id:
+    if member.guild_permissions.administrator or member.id == guild.owner_id:
         return True
 
-    allowed_role = interaction.guild.get_role(allowed_role_id)
+    allowed_role = guild.get_role(allowed_role_id)
     if allowed_role is None:
         return False
 
@@ -146,11 +164,13 @@ class MinecraftCommands(app_commands.Group):
 
 
 class MinecraftBot(commands.Bot):
-    def __init__(self, guild_id: int, minecraft_server: MinecraftServer, allowed_role_id: int):
+    def __init__(self, guild_id: int, minecraft_server: MinecraftServer, allowed_role_id: int, chat_channel_id: int):
         intents = discord.Intents.default()
+        intents.message_content = True
         self.guild_id = guild_id
         self.minecraft_server = minecraft_server
         self.allowed_role_id = allowed_role_id
+        self.chat_channel_id = chat_channel_id
 
         super().__init__(
             command_prefix=commands.when_mentioned,
@@ -166,11 +186,33 @@ class MinecraftBot(commands.Bot):
         await self.tree.sync(guild=guild)
         print(f"Commands synced to guild {self.guild_id}")
 
+    async def on_message(self, message: discord.Message):
+        if message.author.bot or self.chat_channel_id == 0:
+            return
+        if message.channel.id != self.chat_channel_id:
+            return
+        if not isinstance(message.author, discord.Member) or message.guild is None:
+            return
+        if not member_has_required_role(message.author, message.guild, self.allowed_role_id):
+            return
+
+        try:
+            await asyncio.to_thread(
+                self.minecraft_server.send_chat,
+                f"{message.author.display_name}: {message.content}",
+            )
+        except RuntimeError as exc:
+            await message.channel.send(f"Could not send message to Minecraft: {exc}")
+
 
 def main():
-    token, guild_id, server_path, allowed_role_id = get_config()
-    minecraft_server = MinecraftServer(server_path=server_path)
-    bot = MinecraftBot(guild_id, minecraft_server, allowed_role_id)
+    token, guild_id, server_path, allowed_role_id, chat_channel_id, rcon_password, rcon_port = get_config()
+    minecraft_server = MinecraftServer(
+        server_path=server_path,
+        rcon_password=rcon_password,
+        rcon_port=rcon_port,
+    )
+    bot = MinecraftBot(guild_id, minecraft_server, allowed_role_id, chat_channel_id)
 
     @bot.event
     async def on_ready():

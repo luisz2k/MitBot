@@ -105,3 +105,25 @@ def test_online_players_reads_java_status(tmp_path):
     assert online == 2
     assert names == ["Alice", "Bob"]
     lookup.assert_called_once_with("mc.example.com:25570")
+
+
+def test_send_chat_uses_rcon(tmp_path):
+    server_dir = tmp_path / "server"
+    server_dir.mkdir()
+    server_jar = server_dir / "server.jar"
+    server_jar.write_text("fake-server")
+
+    with patch("minecraft.MCRcon") as rcon_class:
+        server = __import__("minecraft").MinecraftServer(
+            server_path=str(server_jar),
+            working_directory=str(server_dir),
+            rcon_password="secret",
+            rcon_port=25575,
+        )
+
+        server.send_chat("Alice: hello")
+
+    rcon_class.assert_called_once_with("127.0.0.1", "secret", port=25575)
+    rcon_class.return_value.__enter__.return_value.command.assert_called_once_with(
+        "tellraw @a {\"text\":\"<Discord> Alice: hello\"}"
+    )
