@@ -146,6 +146,7 @@ class MinecraftCommands(app_commands.Group):
 
         try:
             server_status = self.minecraft_server.status()
+            public_ip = await asyncio.to_thread(self.minecraft_server.get_public_ip)
             player_message = "Players online: 0"
             if server_status == "running":
                 online, names = self.minecraft_server.online_players()
@@ -153,14 +154,34 @@ class MinecraftCommands(app_commands.Group):
                 if names:
                     player_message += f" ({', '.join(names)})"
 
+            address_line = f"Server address: {public_ip}:{self.minecraft_server.port}\n" if public_ip else ""
             await interaction.response.send_message(
-                f"Minecraft server status: **{server_status}**\n{player_message}"
+                f"Minecraft server status: **{server_status}**\n{address_line}{player_message}"
             )
         except RuntimeError as exc:
             await interaction.response.send_message(
                 f"❌ Couldn't get server status: {exc}",
                 ephemeral=True,
             )
+
+    @app_commands.command(
+        name="ip",
+        description="Get the Minecraft server's public IP address",
+    )
+    async def ip(self, interaction: discord.Interaction):
+        if not self._check_role(interaction):
+            await interaction.response.send_message(
+                "You do not have permission to use this command.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer()
+        public_ip = await asyncio.to_thread(self.minecraft_server.get_public_ip, True)
+        if public_ip:
+            await interaction.followup.send(f"Server address: {public_ip}:{self.minecraft_server.port}")
+        else:
+            await interaction.followup.send("❌ Couldn't determine the public IP address.", ephemeral=True)
 
 
 class MinecraftBot(commands.Bot):

@@ -1,7 +1,8 @@
+import asyncio
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 
 def load_bot_module():
@@ -127,3 +128,65 @@ def test_send_chat_uses_rcon(tmp_path):
     rcon_class.return_value.__enter__.return_value.command.assert_called_once_with(
         "tellraw @a {\"text\":\"<Discord> Alice: hello\"}"
     )
+
+
+def test_status_includes_public_ip():
+    module = load_bot_module()
+    server = MagicMock()
+    server.status.return_value = "running"
+    server.online_players.return_value = (2, ["Alice", "Bob"])
+    server.port = 25565
+    server.get_public_ip.return_value = "203.0.113.5"
+
+    command = module.MinecraftCommands(server, allowed_role_id=0)
+    interaction = MagicMock()
+    interaction.user = MagicMock()
+    interaction.guild = None
+    interaction.response.send_message = AsyncMock()
+
+    asyncio.run(command.status.callback(command, interaction))
+
+    interaction.response.send_message.assert_awaited_once_with(
+        "Minecraft server status: **running**\nServer address: 203.0.113.5:25565\nPlayers online: 2 (Alice, Bob)"
+    )
+
+
+def test_get_public_ip_caches_result(tmp_path):
+    server_dir = tmp_path / "server"
+    server_dir.mkdir()
+    server_jar = server_dir / "server.jar"
+    server_jar.write_text("fake-server")
+
+    server = __import__("minecraft").MinecraftServer(
+        server_path=str(server_jar),
+        working_directory=str(server_dir),
+    )
+
+    fake_response = MagicMock()
+    fake_response.__enter__.return_value.read.return_value = b"203.0.113.5\n"
+    with patch("minecraft.urllib.request.urlopen", return_value=fake_response) as urlopen:
+        first = server.get_public_ip()
+        second = server.get_public_ip()
+
+    assert first == "203.0.113.5"
+    assert second == "203.0.113.5"
+    urlopen.assert_called_once()
+
+
+def test_get_public_ip_falls_back_to_next_service(tmp_path):
+    server_dir = tmp_path / "server"
+    server_dir.mkdir()
+    server_jar = server_dir / "server.jar"
+    server_jar.write_text("fake-server")
+
+    server = __import__("minecraft").MinecraftServer(
+        server_path=str(server_jar),
+        working_directory=str(server_dir),
+    )
+
+    fake_response = MagicMock()
+    fake_response.__enter__.return_value.read.return_value = b"198.51.100.9"
+    with patch("minecraft.urllib.request.urlopen", side_effect=[OSError("boom"), fake_response]):
+        ip = server.get_public_ip()
+
+    assert ip == "198.51.100.9"

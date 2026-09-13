@@ -1,12 +1,19 @@
+import json
 import os
 import signal
 import subprocess
-import json
+import urllib.request
 from pathlib import Path
 
 from mcrcon import MCRcon
 import psutil
 from mcstatus import JavaServer
+
+PUBLIC_IP_SERVICES = (
+    "https://api.ipify.org",
+    "https://checkip.amazonaws.com",
+    "https://ipv4.icanhazip.com",
+)
 
 
 class MinecraftServer:
@@ -29,6 +36,7 @@ class MinecraftServer:
         self.port = port or int(os.getenv("MINECRAFT_PORT", "25565"))
         self.rcon_password = rcon_password or os.getenv("MINECRAFT_RCON_PASSWORD")
         self.rcon_port = rcon_port or int(os.getenv("MINECRAFT_RCON_PORT", "25575"))
+        self._public_ip: str | None = None
 
         if not self.server_path:
             if self.working_directory:
@@ -49,6 +57,22 @@ class MinecraftServer:
     def _default_pid_file(self) -> str:
         base_dir = self.working_directory or os.getcwd()
         return str(Path(base_dir) / "minecraft-server.pid")
+
+    def get_public_ip(self, force_refresh: bool = False) -> str | None:
+        if not force_refresh and self._public_ip:
+            return self._public_ip
+
+        for url in PUBLIC_IP_SERVICES:
+            try:
+                with urllib.request.urlopen(url, timeout=5) as response:
+                    ip = response.read().decode("utf-8").strip()
+                    if ip:
+                        self._public_ip = ip
+                        return self._public_ip
+            except Exception:
+                continue
+
+        return self._public_ip
 
     def _ensure_server_exists(self):
         if not Path(self.server_path).is_file():
